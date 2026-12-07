@@ -3,19 +3,31 @@
     "step": {
       "user": {
         "title": "连接沁园净水机",
-        "description": "请输入从《沁园智联》抓包获取的鉴权凭证以完成接入：",
+        "description": "请输入从《沁园智联》抓包获取的鉴权凭证以完成接入（若仅填 auth_token，仅可获取在线状态与滤芯寿命）：",
         "data": {
           "auth_token": "沁园云端 Authorization (Token)",
           "iot_token": "阿里云生活物联网 iotToken",
-          "app_secret": "阿里云 AppSecret (可选)"
+          "app_secret": "阿里云 AppSecret"
+        }
+      },
+      "reauth_confirm": {
+        "title": "更新沁园净水机凭证",
+        "description": "云端登录凭证已失效，请输入新抓包获取的鉴权凭证：",
+        "data": {
+          "auth_token": "沁园云端 Authorization (Token)",
+          "iot_token": "阿里云生活物联网 iotToken",
+          "app_secret": "阿里云 AppSecret"
         }
       }
     },
     "error": {
-      "cannot_connect": "连接沁园云端失败，请检查 Token 是否有效"
+      "invalid_auth": "认证失败，Token 无效或已过期",
+      "cannot_connect": "连接沁园云端失败，请检查网络后重试",
+      "no_devices": "未在当前账号下发现沁园净水机设备"
     },
     "abort": {
-      "already_configured": "该设备已经配置在 Home Assistant 中"
+      "already_configured": "该设备已经配置在 Home Assistant 中",
+      "reauth_successful": "凭证更新成功"
     }
   }
 }
