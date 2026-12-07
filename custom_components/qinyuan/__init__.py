@@ -6,6 +6,7 @@ import logging
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api import QinyuanApiClient
 from .const import CONF_APP_SECRET, CONF_AUTH_TOKEN, CONF_IOT_TOKEN, DOMAIN
@@ -24,18 +25,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     iot_token = entry.data.get(CONF_IOT_TOKEN)
     app_secret = entry.data.get(CONF_APP_SECRET)
 
+    session = async_get_clientsession(hass)
     api = QinyuanApiClient(
         auth_token=auth_token,
         iot_token=iot_token,
         app_secret=app_secret,
+        session=session,
     )
 
-    coordinator = QinyuanDataCoordinator(hass, api)
+    coordinator = QinyuanDataCoordinator(hass, api, entry)
     await coordinator.async_config_entry_first_refresh()
 
     if not coordinator.data:
         _LOGGER.error("Failed to find any Qinyuan devices on account")
-        await api.close()
         return False
 
     hass.data[DOMAIN][entry.entry_id] = coordinator

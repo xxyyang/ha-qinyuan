@@ -1,7 +1,6 @@
 """API client for Qinyuan and Aliyun Link Living platforms."""
 from __future__ import annotations
 
-import asyncio
 import base64
 import hashlib
 import hmac
@@ -18,6 +17,15 @@ _LOGGER = logging.getLogger(__name__)
 QINYUAN_API_BASE = "https://iot2.qinyuan.cn"
 ALIYUN_API_BASE = "https://api.link.aliyun.com"
 DEFAULT_APP_KEY = "24904714"
+DEFAULT_USER_AGENT = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)"
+
+
+class QinyuanAuthError(Exception):
+    """Raised when Qinyuan or Aliyun authentication credentials are invalid or expired."""
+
+
+class QinyuanApiError(Exception):
+    """Raised when communicating with Qinyuan Cloud fails."""
 
 
 class QinyuanApiClient:
@@ -34,7 +42,7 @@ class QinyuanApiClient:
         self.iot_token = iot_token
         self.app_secret = app_secret
         self._session = session
-        self._owns_session = False
+        self._owns_session = session is None
 
     async def _get_session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
@@ -43,66 +51,78 @@ class QinyuanApiClient:
         return self._session
 
     async def close(self) -> None:
-        """Close the underlying aiohttp session if owned."""
+        """Close the underlying aiohttp session only if owned by this client."""
         if self._owns_session and self._session and not self._session.closed:
             await self._session.close()
+
+    def _qinyuan_headers(self) -> dict[str, str]:
+        return {
+            "Authorization": self.auth_token,
+            "User-Agent": DEFAULT_USER_AGENT,
+            "Accept": "application/json",
+        }
 
     async def async_get_device_list(self) -> list[dict[str, Any]]:
         """Fetch the list of devices bound to the user account."""
         session = await self._get_session()
         url = f"{QINYUAN_API_BASE}/web/api/app/device/list"
-        headers = {
-            "Authorization": self.auth_token,
-            "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)",
-            "Accept": "application/json",
-        }
         try:
-            async with session.get(url, headers=headers, timeout=aiohttp.ClientTimeout(total=10)) as resp:
-                if resp.status == 200:
-                    data = await resp.json()
-                    if data.get("success"):
-                        return data.get("data", [])
-                _LOGGER.error("Failed to get device list: HTTP %s", resp.status)
+            async with session.get(
+                url,
+                headers=self._qinyuan_headers(),
+                timeout=aiohttp.ClientTimeout(total=10),
+            ) as resp:
+                if resp.status in (401, 403):
+                    raise QinyuanAuthError(f"Qinyuan auth rejected (HTTP {resp.status})")
+                if resp.status != 200:
+                    raise QinyuanApiError(f"Failed to get device list: HTTP {resp.status}")
+                data = await resp.json()
+                if data.get("success"):
+                    return data.get("data", [])
+                code = data.get("code")
+                msg = str(data.get("message") or data.get("msg") or "")
+                if code in (401, 403, -1) or "token" in msg.lower() or "auth" in msg.lower():
+                    raise QinyuanAuthError(f"Qinyuan token rejected: {msg or code}")
+                raise QinyuanApiError(f"Qinyuan API error: {msg or code}")
+        except (QinyuanAuthError, QinyuanApiError):
+            raise
         except Exception as err:
-            _LOGGER.error("Exception while getting device list: %s", err)
-        return []
+            raise QinyuanApiError(f"Exception while getting device list: {err}") from err
 
     async def async_get_filter_detail(self, iot_id: str, product_key: str) -> list[dict[str, Any]]:
         """Fetch filter life details for a device."""
         session = await self._get_session()
         url = f"{QINYUAN_API_BASE}/web/api/app/device/filter/detail?iotId={iot_id}&productKey={product_key}"
-        headers = {
-            "Authorization": self.auth_token,
-            "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)",
-            "Accept": "application/json",
-        }
         try:
-            async with session.get(url, headers=headers, timeout=aiohttp.ClientTimeout(total=10)) as resp:
+            async with session.get(
+                url,
+                headers=self._qinyuan_headers(),
+                timeout=aiohttp.ClientTimeout(total=10),
+            ) as resp:
                 if resp.status == 200:
                     data = await resp.json()
                     if data.get("success") or data.get("code") == 100:
                         return data.get("data", {}).get("filterDetail", [])
         except Exception as err:
-            _LOGGER.error("Exception while getting filter detail: %s", err)
+            _LOGGER.warning("Exception while getting filter detail: %s", err)
         return []
 
     async def async_get_device_detail(self, device_id: str) -> dict[str, Any]:
         """Fetch detail info for a device."""
         session = await self._get_session()
         url = f"{QINYUAN_API_BASE}/web/api/app/device/deviceDetail?deviceId={device_id}&type=2&version=3.3"
-        headers = {
-            "Authorization": self.auth_token,
-            "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)",
-            "Accept": "application/json",
-        }
         try:
-            async with session.get(url, headers=headers, timeout=aiohttp.ClientTimeout(total=10)) as resp:
+            async with session.get(
+                url,
+                headers=self._qinyuan_headers(),
+                timeout=aiohttp.ClientTimeout(total=10),
+            ) as resp:
                 if resp.status == 200:
                     data = await resp.json()
                     if data.get("success"):
                         return data.get("data", {})
         except Exception as err:
-            _LOGGER.error("Exception while getting device detail: %s", err)
+            _LOGGER.warning("Exception while getting device detail: %s", err)
         return {}
 
     async def async_get_aliyun_properties(self, iot_id: str) -> dict[str, Any]:
@@ -130,21 +150,27 @@ class QinyuanApiClient:
         }
         body_bytes = json.dumps(body_dict).encode("utf-8")
 
-        # Construct StringToSign according to Aliyun API Gateway specification
-        # Method\nAccept\n\nContent-Type\n\nX-Ca-Key:...\nX-Ca-Nonce:...\nX-Ca-Stage:...\nX-Ca-Timestamp:...\nX-Ca-Version:...\nPath
         accept = "application/json; charset=UTF-8"
         content_type = "application/json; charset=UTF-8"
         headers_to_sign = [
             f"X-Ca-Key:{DEFAULT_APP_KEY}",
             f"X-Ca-Nonce:{nonce}",
-            f"X-Ca-Stage:RELEASE",
+            "X-Ca-Stage:RELEASE",
             f"X-Ca-Timestamp:{timestamp}",
-            f"X-Ca-Version:1",
+            "X-Ca-Version:1",
         ]
-        string_to_sign = f"POST\n{accept}\n\n{content_type}\n\n" + "\n".join(headers_to_sign) + f"\n{path}"
+        string_to_sign = (
+            f"POST\n{accept}\n\n{content_type}\n\n"
+            + "\n".join(headers_to_sign)
+            + f"\n{path}"
+        )
 
         sig = base64.b64encode(
-            hmac.new(self.app_secret.encode("utf-8"), string_to_sign.encode("utf-8"), hashlib.sha1).digest()
+            hmac.new(
+                self.app_secret.encode("utf-8"),
+                string_to_sign.encode("utf-8"),
+                hashlib.sha1,
+            ).digest()
         ).decode("utf-8")
 
         headers = {
@@ -162,12 +188,24 @@ class QinyuanApiClient:
         }
 
         try:
-            async with session.post(url, data=body_bytes, headers=headers, timeout=aiohttp.ClientTimeout(total=10)) as resp:
+            async with session.post(
+                url,
+                data=body_bytes,
+                headers=headers,
+                timeout=aiohttp.ClientTimeout(total=10),
+            ) as resp:
                 if resp.status == 200:
                     res_json = await resp.json()
                     if res_json.get("code") == 200:
                         return res_json.get("data", {})
-                _LOGGER.warning("Aliyun properties query returned HTTP %s", resp.status)
+                    if res_json.get("code") in (401, 460, 29003):
+                        _LOGGER.warning(
+                            "Aliyun IoT token/signature rejected (code=%s): %s",
+                            res_json.get("code"),
+                            res_json.get("message"),
+                        )
+                else:
+                    _LOGGER.warning("Aliyun properties query returned HTTP %s", resp.status)
         except Exception as err:
             _LOGGER.error("Exception querying Aliyun properties: %s", err)
         return {}

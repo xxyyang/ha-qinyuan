@@ -29,8 +29,7 @@ async def async_setup_entry(
 
     entities: list[SensorEntity] = []
 
-    for device_id, dev_data in coordinator.data.items():
-        name = dev_data.get("device_name", "沁园净水机")
+    for device_id in coordinator.data:
         entities.extend([
             QinyuanTdsSensor(coordinator, device_id, "finished_tds", "出水 TDS", "ppm", "mdi:water-check"),
             QinyuanTdsSensor(coordinator, device_id, "raw_tds", "原水 TDS", "ppm", "mdi:water-alert"),
@@ -59,7 +58,7 @@ class QinyuanBaseEntity(CoordinatorEntity[QinyuanDataCoordinator]):
             name=self.device_name,
             manufacturer="沁园 (Qinyuan)",
             model=model,
-            sw_version="1.1.0",
+            sw_version="1.1.1",
         )
 
     @property
@@ -139,8 +138,10 @@ class QinyuanWorkStateSensor(QinyuanBaseEntity, SensorEntity):
         self._attr_icon = "mdi:water-pump"
 
     @property
-    def native_value(self) -> str:
-        state_code = self.dev_data.get("work_state", 0)
+    def native_value(self) -> str | None:
+        state_code = self.dev_data.get("work_state")
+        if state_code is None:
+            return None
         return WORK_STATE_MAP.get(state_code, f"状态{state_code}")
 
 

@@ -24,7 +24,7 @@ async def async_setup_entry(
 
     entities: list[BinarySensorEntity] = []
 
-    for device_id in coordinator.data.keys():
+    for device_id in coordinator.data:
         entities.extend([
             QinyuanConnectivitySensor(coordinator, device_id),
             QinyuanPurifyingSensor(coordinator, device_id),
@@ -43,8 +43,9 @@ class QinyuanConnectivitySensor(QinyuanBaseEntity, BinarySensorEntity):
         self._attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
 
     @property
-    def is_on(self) -> bool:
-        return self.dev_data.get("status") == 1
+    def is_on(self) -> bool | None:
+        status = self.dev_data.get("status")
+        return None if status is None else status == 1
 
 
 class QinyuanPurifyingSensor(QinyuanBaseEntity, BinarySensorEntity):
@@ -57,5 +58,6 @@ class QinyuanPurifyingSensor(QinyuanBaseEntity, BinarySensorEntity):
         self._attr_icon = "mdi:water-sync"
 
     @property
-    def is_on(self) -> bool:
-        return self.dev_data.get("pure_state") == 1
+    def is_on(self) -> bool | None:
+        pure_state = self.dev_data.get("pure_state")
+        return None if pure_state is None else pure_state == 1
